@@ -10,7 +10,7 @@ st.set_page_config(
     layout="wide"
 )
 
-DB_PATH = Path(__file__).parent / "Warehouse (3)(1).db"
+DB_PATH = Path(__file__).parent / "Warehouse (3) (1).db"
 
 
 def clean_name(name):
