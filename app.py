@@ -15,22 +15,28 @@ from pathlib import Path
 DB_PATH = Path(__file__).parent / "Warehouse (3) (1).db"
 
 def clean_name(name):
-    return re.sub(r"[^a-z0-9]", "", str(name).lower())
-
-@st.cache_data
+    @st.cache_data
 def load_data():
     con = sqlite3.connect(DB_PATH)
+
     tables = pd.read_sql_query(
-    "SELECT name FROM sqlite_master WHERE type='table'",
-    con
-)
+        "SELECT name FROM sqlite_master WHERE type='table'",
+        con
+    )
 
-table_name = tables.iloc[0, 0]
+    if tables.empty:
+        con.close()
+        raise ValueError("No tables found in database.")
 
-df = pd.read_sql_query(
-    f'SELECT * FROM "{table_name}"',
-    con
-)
+    table_name = tables.iloc[0, 0]
+
+    df = pd.read_sql_query(
+        f'SELECT * FROM "{table_name}"',
+        con
+    )
+
+    con.close()
+    return df
     con.close()
     return data
 
