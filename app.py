@@ -10,46 +10,52 @@ st.set_page_config(
     layout="wide"
 )
 
-DB_PATH = Path(__file__).parent / "Warehouse (3) (1).db"
-
-
-@st.cache_data
-def load_data():
-    if not DB_PATH.exists():
-        st.error("Database file not found.")
-        st.stop()
-
-    con = sqlite3.connect(str(DB_PATH))
-
-    tables = pd.read_sql_query(
-        "SELECT name FROM sqlite_master WHERE type='table'",
-        con
-    )
-
-    if tables.empty:
-        con.close()
-        st.error("No table found in database.")
-        st.stop()
-
-    table_name = tables.iloc[0]["name"]
-
-    data = pd.read_sql_query(
-        f'SELECT * FROM "{table_name}"',
-        con
-    )
-
-    con.close()
-    return data
-
-
-df = load_data()
+DB_PATH = Path(__file__).parent / "Warehouse (3)(1).db"
 
 
 def clean_name(name):
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
 
 
-columns = {clean_name(c): c for c in df.columns}
+@st.cache_data
+def load_data():
+
+    if not DB_PATH.exists():
+        st.error(f"Database file not found: {DB_PATH.name}")
+        st.stop()
+
+    try:
+        with sqlite3.connect(str(DB_PATH)) as con:
+
+            tables = pd.read_sql_query(
+                "SELECT name FROM sqlite_master "
+                "WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+                con
+            )
+
+            if tables.empty:
+                st.error("No table found in database.")
+                st.stop()
+
+            table_name = tables.iloc[0]["name"]
+
+            data = pd.read_sql_query(
+                f'SELECT * FROM "{table_name}"',
+                con
+            )
+
+        return data
+
+    except Exception as e:
+        st.error(f"Database loading error: {e}")
+        st.stop()
+
+
+df = load_data()
+
+columns = {
+    clean_name(c): c for c in df.columns
+}
 
 
 def get_col(name):
@@ -58,8 +64,12 @@ def get_col(name):
 
 def number_col(name):
     col = get_col(name)
+
     if col:
-        return pd.to_numeric(df[col], errors="coerce").fillna(0)
+        return pd.to_numeric(
+            df[col], errors="coerce"
+        ).fillna(0)
+
     return pd.Series(0, index=df.index)
 
 
@@ -69,9 +79,10 @@ age = number_col("Ageindays")
 product_col = get_col("ProductTitle")
 warehouse_col = get_col("Warehouse")
 age_col = get_col("Ageindays")
+expiry_col = get_col("Exp date")
 
 st.title("📦 Smart Warehouse Inventory Intelligence")
-st.caption("Automated Inventory Risk Analysis and Decision Support System")
+st.caption("Warehouse Inventory Analytics and Risk Analysis System")
 
 st.sidebar.title("Navigation")
 
@@ -81,13 +92,17 @@ page = st.sidebar.radio(
         "Inventory Overview",
         "Stock Level Analysis",
         "Stock Aging Analysis",
+        "Expiry Risk Analysis",
         "Warehouse Analysis",
+        "FEFO Recommendation",
+        "Health Score Analysis",
         "Search & Filter",
         "Complete Inventory"
     ]
 )
 
 if page == "Inventory Overview":
+
     st.header("Inventory Overview")
 
     a, b, c, d = st.columns(4)
@@ -100,7 +115,9 @@ if page == "Inventory Overview":
     st.subheader("Inventory Dataset Preview")
     st.dataframe(df.head(100), use_container_width=True)
 
+
 elif page == "Stock Level Analysis":
+
     st.header("Stock Level Analysis")
 
     zero = df[qty == 0]
@@ -133,29 +150,85 @@ elif page == "Stock Level Analysis":
 
     st.dataframe(selected, use_container_width=True)
 
+
 elif page == "Stock Aging Analysis":
+
     st.header("Stock Aging Analysis")
 
     if age_col:
+
         st.metric("Average Stock Age", f"{age.mean():.1f} days")
 
         bins = [-1, 30, 60, 90, float("inf")]
-        labels = ["0–30 days", "31–60 days", "61–90 days", "Above 90 days"]
+        labels = [
+            "0-30 days",
+            "31-60 days",
+            "61-90 days",
+            "Above 90 days"
+        ]
 
         aging = pd.cut(age, bins=bins, labels=labels)
 
         st.bar_chart(
-            aging.value_counts().reindex(labels, fill_value=0)
+            aging.value_counts().reindex(
+                labels, fill_value=0
+            )
         )
 
-        st.dataframe(df, use_container_width=True)
+        st.dataframe(
+            df.assign(Stock_Age_Days=age),
+            use_container_width=True
+        )
+
     else:
         st.warning("Stock age column not found.")
 
+
+elif page == "Expiry Risk Analysis":
+
+    st.header("Expiry Risk Analysis")
+
+    if expiry_col:
+
+        expiry = pd.to_datetime(
+            df[expiry_col],
+            errors="coerce"
+        )
+
+        today = pd.Timestamp.today().normalize()
+
+        days = (expiry - today).dt.days
+
+        st.metric(
+            "Expiring Within 30 Days",
+            int(((days >= 0) & (days <= 30)).sum())
+        )
+
+        st.metric(
+            "Already Expired",
+            int((days < 0).sum())
+        )
+
+        st.metric(
+            "Invalid or Missing Dates",
+            int(days.isna().sum())
+        )
+
+        result = df.copy()
+        result["Days_To_Expiry"] = days
+
+        st.dataframe(result, use_container_width=True)
+
+    else:
+        st.warning("Expiry date column not found.")
+
+
 elif page == "Warehouse Analysis":
+
     st.header("Warehouse-wise Stock Analysis")
 
     if warehouse_col:
+
         summary = df.assign(
             Quantity=qty
         ).groupby(
@@ -165,37 +238,108 @@ elif page == "Warehouse Analysis":
         ).reset_index()
 
         summary.columns = [
-            "Warehouse", "Product Records", "Total Quantity"
+            "Warehouse",
+            "Product Records",
+            "Total Quantity"
         ]
 
         st.dataframe(summary, use_container_width=True)
-        st.bar_chart(summary.set_index("Warehouse")["Total Quantity"])
+
+        st.bar_chart(
+            summary.set_index("Warehouse")["Total Quantity"]
+        )
+
     else:
         st.warning("Warehouse column not found.")
 
+
+elif page == "FEFO Recommendation":
+
+    st.header("FEFO Recommendation")
+
+    if expiry_col:
+
+        result = df.copy()
+
+        result["Expiry_Date"] = pd.to_datetime(
+            result[expiry_col],
+            errors="coerce"
+        )
+
+        result = result.sort_values(
+            "Expiry_Date",
+            na_position="last"
+        )
+
+        st.info(
+            "Products are sorted by earliest available expiry date."
+        )
+
+        st.dataframe(result, use_container_width=True)
+
+    else:
+        st.warning("Expiry date information not found.")
+
+
+elif page == "Health Score Analysis":
+
+    st.header("Inventory Health Score")
+
+    result = df.copy()
+
+    result["Health_Score"] = (
+        (qty > 0).astype(int) * 50
+        + (age <= 90).astype(int) * 50
+    )
+
+    result["Health_Priority"] = result[
+        "Health_Score"
+    ].apply(
+        lambda x: "Healthy" if x == 100
+        else "Needs Review"
+    )
+
+    st.metric(
+        "Average Inventory Health Score",
+        f"{result['Health_Score'].mean():.2f}"
+    )
+
+    st.dataframe(result, use_container_width=True)
+
+
 elif page == "Search & Filter":
+
     st.header("Search Inventory")
 
-    search = st.text_input("Search product, ASIN or SKU")
+    search = st.text_input(
+        "Search Product, ASIN or SKU"
+    )
 
     filtered = df.copy()
 
     if search:
+
         mask = filtered.astype(str).apply(
             lambda col: col.str.contains(
-                search, case=False, na=False
+                search,
+                case=False,
+                na=False
             )
         ).any(axis=1)
 
         filtered = filtered[mask]
 
-    st.write("Matching records:", len(filtered))
+    st.write("Matching Records:", len(filtered))
+
     st.dataframe(filtered, use_container_width=True)
 
+
 elif page == "Complete Inventory":
+
     st.header("Complete Inventory Data")
 
-    st.write("Total records:", len(df))
+    st.write("Total Records:", len(df))
+
     st.dataframe(df, use_container_width=True)
 
     st.download_button(
@@ -204,5 +348,3 @@ elif page == "Complete Inventory":
         "warehouse_inventory.csv",
         "text/csv"
     )
-
-
