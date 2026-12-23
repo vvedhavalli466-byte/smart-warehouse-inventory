@@ -20,7 +20,17 @@ def clean_name(name):
 @st.cache_data
 def load_data():
     con = sqlite3.connect(DB_PATH)
-    data = pd.read_sql_query("SELECT * FROM inventory", con)
+    tables = pd.read_sql_query(
+    "SELECT name FROM sqlite_master WHERE type='table'",
+    con
+)
+
+table_name = tables.iloc[0, 0]
+
+df = pd.read_sql_query(
+    f'SELECT * FROM "{table_name}"',
+    con
+)
     con.close()
     return data
 
