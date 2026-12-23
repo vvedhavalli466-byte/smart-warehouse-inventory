@@ -10,7 +10,9 @@ st.set_page_config(
     layout="wide"
 )
 
-DB_PATH = "/content/warehouse (3).db"
+from pathlib import Path
+
+DB_PATH = Path(__file__).parent / "Warehouse (3) (1).db"
 
 def clean_name(name):
     return re.sub(r"[^a-z0-9]", "", str(name).lower())
