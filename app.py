@@ -23,98 +23,124 @@ def load_data():
 
     if not DB_PATH.exists():
         st.error("Database file not found!")
-        st.write("Available files:", [p.name for p in BASE_DIR.iterdir()])
+        st.write([p.name for p in BASE_DIR.iterdir()])
         st.stop()
 
-    try:
-        with sqlite3.connect(str(DB_PATH)) as con:
+    with sqlite3.connect(str(DB_PATH)) as con:
 
-            tables = pd.read_sql_query(
-                """
-                SELECT name FROM sqlite_master
-                WHERE type='table'
-                AND name NOT LIKE 'sqlite_%'
-                """,
-                con
-            )
+        tables = pd.read_sql_query(
+            """SELECT name FROM sqlite_master
+            WHERE type='table'
+            AND name NOT LIKE 'sqlite_%'""",
+            con
+        )
 
-            if tables.empty:
-                st.error("No tables found in database!")
-                st.stop()
-
-            table_details = []
-
-            for table in tables["name"]:
-                count = pd.read_sql_query(
-                    f'SELECT COUNT(*) AS total FROM "{table}"',
-                    con
-                ).iloc[0]["total"]
-
-                table_details.append((table, count))
-
-            table_name, count = max(
-                table_details,
-                key=lambda x: x[1]
-            )
-
-            data = pd.read_sql_query(
-                f'SELECT * FROM "{table_name}"',
-                con
-            )
-
-        if data.empty:
-            st.error("Database table is empty!")
+        if tables.empty:
+            st.error("No database tables found!")
             st.stop()
 
-        st.sidebar.success(
-            f"Records loaded: {len(data):,}"
+        details = []
+
+        for table in tables["name"]:
+            count = pd.read_sql_query(
+                f'SELECT COUNT(*) AS total FROM "{table}"',
+                con
+            ).iloc[0]["total"]
+
+            details.append((table, count))
+
+        table_name, _ = max(details, key=lambda x: x[1])
+
+        data = pd.read_sql_query(
+            f'SELECT * FROM "{table_name}"',
+            con
         )
 
-        st.sidebar.info(
-            f"Selected table: {table_name}"
-        )
-
-        return data
-
-    except Exception as e:
-        st.error(f"Database loading error: {e}")
+    if data.empty:
+        st.error("Database is empty!")
         st.stop()
+
+    st.sidebar.success(f"Records loaded: {len(data):,}")
+    st.sidebar.info(f"Selected table: {table_name}")
+
+    return data
 
 
 df = load_data()
 
-columns = {
-    clean_name(c): c for c in df.columns
-}
+
+# Flexible column detection
+def find_column(possible_names):
+
+    cleaned = {
+        clean_name(c): c for c in df.columns
+    }
+
+    for name in possible_names:
+        key = clean_name(name)
+
+        if key in cleaned:
+            return cleaned[key]
+
+    for name in possible_names:
+        key = clean_name(name)
+
+        for actual, original in cleaned.items():
+            if key and (key in actual or actual in key):
+                return original
+
+    return None
 
 
-def get_col(name):
-    return columns.get(clean_name(name))
+qty_col = find_column([
+    "Quantity", "Qty", "Stock Quantity"
+])
+
+age_col = find_column([
+    "Ageindays", "Age In Days", "Stock Age",
+    "Inventory Age", "Age"
+])
+
+expiry_col = find_column([
+    "Exp date", "Expiry Date", "Expiration Date",
+    "Expiry", "ExpDate"
+])
+
+warehouse_col = find_column([
+    "Warehouse", "Warehouse Name",
+    "Warehouse ID", "WarehouseID"
+])
 
 
-def number_col(name):
-    col = get_col(name)
-
-    if col:
+def numeric_data(column):
+    if column:
         return pd.to_numeric(
-            df[col], errors="coerce"
+            df[column], errors="coerce"
         ).fillna(0)
 
     return pd.Series(0, index=df.index)
 
 
-qty = number_col("Quantity")
-age = number_col("Ageindays")
+qty = numeric_data(qty_col)
+age = numeric_data(age_col)
 
-age_col = get_col("Ageindays")
-expiry_col = get_col("Exp date")
-warehouse_col = get_col("Warehouse")
+
+def expiry_data():
+
+    if not expiry_col:
+        return None
+
+    values = df[expiry_col].astype(str).str.strip()
+
+    return pd.to_datetime(
+        values,
+        errors="coerce",
+        dayfirst=True
+    )
 
 
 st.title("📦 Smart Warehouse Inventory Intelligence")
-st.caption(
-    "Warehouse Inventory Analytics and Risk Analysis System"
-)
+st.caption("Warehouse Inventory Analytics and Risk Analysis System")
 
 st.sidebar.title("Navigation")
 
@@ -146,11 +172,7 @@ if page == "Inventory Overview":
     d.metric("Average Quantity", f"{qty.mean():.2f}")
 
     st.subheader("Inventory Dataset Preview")
-
-    st.dataframe(
-        df.head(100),
-        use_container_width=True
-    )
+    st.dataframe(df.head(100), use_container_width=True)
 
 
 elif page == "Stock Level Analysis":
@@ -169,22 +191,14 @@ elif page == "Stock Level Analysis":
 
     summary = pd.DataFrame(
         {"Products": [len(zero), len(low), len(normal)]},
-        index=[
-            "Zero Stock",
-            "Low Stock",
-            "Stock Above 5"
-        ]
+        index=["Zero Stock", "Low Stock", "Stock Above 5"]
     )
 
     st.bar_chart(summary)
 
     choice = st.selectbox(
         "Choose Stock Category",
-        [
-            "Zero Stock",
-            "Low Stock",
-            "Stock Above 5"
-        ]
+        ["Zero Stock", "Low Stock", "Stock Above 5"]
     )
 
     selected = {
@@ -193,10 +207,7 @@ elif page == "Stock Level Analysis":
         "Stock Above 5": normal
     }[choice]
 
-    st.dataframe(
-        selected,
-        use_container_width=True
-    )
+    st.dataframe(selected, use_container_width=True)
 
 
 elif page == "Stock Aging Analysis":
@@ -205,31 +216,16 @@ elif page == "Stock Aging Analysis":
 
     if age_col:
 
-        st.metric(
-            "Average Stock Age",
-            f"{age.mean():.1f} days"
-        )
+        st.metric("Average Stock Age", f"{age.mean():.1f} days")
 
         bins = [-1, 30, 60, 90, float("inf")]
+        labels = ["0-30 days", "31-60 days",
+                  "61-90 days", "Above 90 days"]
 
-        labels = [
-            "0-30 days",
-            "31-60 days",
-            "61-90 days",
-            "Above 90 days"
-        ]
-
-        aging = pd.cut(
-            age,
-            bins=bins,
-            labels=labels
-        )
+        aging = pd.cut(age, bins=bins, labels=labels)
 
         st.bar_chart(
-            aging.value_counts().reindex(
-                labels,
-                fill_value=0
-            )
+            aging.value_counts().reindex(labels, fill_value=0)
         )
 
         st.dataframe(
@@ -245,15 +241,11 @@ elif page == "Expiry Risk Analysis":
 
     st.header("Expiry Risk Analysis")
 
-    if expiry_col:
+    expiry = expiry_data()
 
-        expiry = pd.to_datetime(
-            df[expiry_col],
-            errors="coerce"
-        )
+    if expiry is not None:
 
         today = pd.Timestamp.today().normalize()
-
         days = (expiry - today).dt.days
 
         a, b, c = st.columns(3)
@@ -268,21 +260,16 @@ elif page == "Expiry Risk Analysis":
             int((days < 0).sum())
         )
 
-        c.metric(
-            "Invalid Dates",
-            int(days.isna().sum())
-        )
+        c.metric("Invalid Dates", int(days.isna().sum()))
 
         result = df.copy()
         result["Days_To_Expiry"] = days
 
-        st.dataframe(
-            result,
-            use_container_width=True
-        )
+        st.dataframe(result, use_container_width=True)
 
     else:
         st.warning("Expiry date column not found.")
+        st.write("Available columns:", df.columns.tolist())
 
 
 elif page == "Warehouse Analysis":
@@ -291,48 +278,38 @@ elif page == "Warehouse Analysis":
 
     if warehouse_col:
 
-        summary = df.assign(
-            Quantity=qty
-        ).groupby(
+        result = df.copy()
+        result["_Quantity"] = qty
+
+        summary = result.groupby(
             warehouse_col,
             dropna=False
-        )["Quantity"].agg(
-            ["count", "sum"]
+        )["_Quantity"].agg(
+            Product_Records="count",
+            Total_Quantity="sum"
         ).reset_index()
 
-        summary.columns = [
-            "Warehouse",
-            "Product Records",
-            "Total Quantity"
-        ]
-
-        st.dataframe(
-            summary,
-            use_container_width=True
-        )
+        st.dataframe(summary, use_container_width=True)
 
         st.bar_chart(
-            summary.set_index(
-                "Warehouse"
-            )["Total Quantity"]
+            summary.set_index(warehouse_col)["Total_Quantity"]
         )
 
     else:
         st.warning("Warehouse column not found.")
+        st.write("Available columns:", df.columns.tolist())
 
 
 elif page == "FEFO Recommendation":
 
     st.header("FEFO Recommendation")
 
-    if expiry_col:
+    expiry = expiry_data()
+
+    if expiry is not None:
 
         result = df.copy()
-
-        result["Expiry_Date"] = pd.to_datetime(
-            result[expiry_col],
-            errors="coerce"
-        )
+        result["Expiry_Date"] = expiry
 
         result = result.sort_values(
             "Expiry_Date",
@@ -340,18 +317,14 @@ elif page == "FEFO Recommendation":
         )
 
         st.info(
-            "Products sorted by earliest expiry date."
+            "Products are sorted by earliest available expiry date."
         )
 
-        st.dataframe(
-            result,
-            use_container_width=True
-        )
+        st.dataframe(result, use_container_width=True)
 
     else:
-        st.warning(
-            "Expiry date information not found."
-        )
+        st.warning("Expiry date information not found.")
+        st.write("Available columns:", df.columns.tolist())
 
 
 elif page == "Health Score Analysis":
@@ -365,12 +338,8 @@ elif page == "Health Score Analysis":
         + (age <= 90).astype(int) * 50
     )
 
-    result["Health_Priority"] = (
-        result["Health_Score"].apply(
-            lambda x:
-            "Healthy" if x == 100
-            else "Needs Review"
-        )
+    result["Health_Priority"] = result["Health_Score"].apply(
+        lambda x: "Healthy" if x == 100 else "Needs Review"
     )
 
     st.metric(
@@ -378,64 +347,46 @@ elif page == "Health Score Analysis":
         f"{result['Health_Score'].mean():.2f}"
     )
 
-    st.dataframe(
-        result,
-        use_container_width=True
+    st.caption(
+        "Illustrative score based on stock availability and age; "
+        "not a validated operational score."
     )
+
+    st.dataframe(result, use_container_width=True)
 
 
 elif page == "Search & Filter":
 
     st.header("Search Inventory")
 
-    search = st.text_input(
-        "Search Product, ASIN or SKU"
-    )
+    search = st.text_input("Search Product, ASIN or SKU")
 
     filtered = df.copy()
 
     if search:
-
         mask = filtered.astype(str).apply(
             lambda col: col.str.contains(
-                search,
-                case=False,
-                na=False
+                search, case=False, na=False
             )
         ).any(axis=1)
 
         filtered = filtered[mask]
 
-    st.write(
-        "Matching Records:",
-        len(filtered)
-    )
-
-    st.dataframe(
-        filtered,
-        use_container_width=True
-    )
+    st.write("Matching Records:", len(filtered))
+    st.dataframe(filtered, use_container_width=True)
 
 
 elif page == "Complete Inventory":
 
     st.header("Complete Inventory Data")
 
-    st.write(
-        "Total Records:",
-        len(df)
-    )
+    st.write("Total Records:", len(df))
 
-    st.dataframe(
-        df,
-        use_container_width=True
-    )
+    st.dataframe(df, use_container_width=True)
 
     st.download_button(
         label="Download Inventory CSV",
-        data=df.to_csv(
-            index=False
-        ).encode("utf-8"),
+        data=df.to_csv(index=False).encode("utf-8"),
         file_name="warehouse_inventory.csv",
         mime="text/csv"
     )
