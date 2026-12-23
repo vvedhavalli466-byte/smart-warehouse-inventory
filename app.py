@@ -20,53 +20,56 @@ def clean_name(name):
 @st.cache_data
 def load_data():
 
-    # Automatically find database file
-    db_files = list(BASE_DIR.glob("*.db"))
+    db_path = BASE_DIR / "Warehouse (3) (1).db"
 
-    if not db_files:
-        st.error("No .db database file found beside app.py.")
-        st.write("Files found:", [p.name for p in BASE_DIR.iterdir()])
+    if not db_path.exists():
+        st.error("Database file not found.")
+        st.write("Available files:", [p.name for p in BASE_DIR.iterdir()])
         st.stop()
 
-    # Prefer the warehouse database
-    warehouse_files = [
-        p for p in db_files
-        if "warehouse" in p.name.lower()
-    ]
+    with sqlite3.connect(str(db_path)) as con:
 
-    DB_PATH = warehouse_files[0] if warehouse_files else db_files[0]
+        tables = pd.read_sql_query(
+            """
+            SELECT name FROM sqlite_master
+            WHERE type='table'
+            AND name NOT LIKE 'sqlite_%'
+            """,
+            con
+        )
 
-    st.info(f"Database detected: {DB_PATH.name}")
-
-    try:
-        with sqlite3.connect(str(DB_PATH)) as con:
-
-            tables = pd.read_sql_query(
-                "SELECT name FROM sqlite_master "
-                "WHERE type='table' AND name NOT LIKE 'sqlite_%'",
-                con
-            )
-
-            if tables.empty:
-                st.error("No data table found inside database.")
-                st.stop()
-
-            table_name = tables.iloc[0]["name"]
-
-            data = pd.read_sql_query(
-                f'SELECT * FROM "{table_name}"',
-                con
-            )
-
-        if data.empty:
-            st.error("Database table has no records.")
+        if tables.empty:
+            st.error("No tables found in database.")
             st.stop()
 
-        return data
+        table_info = []
 
-    except Exception as e:
-        st.error(f"Database loading error: {e}")
+        for table in tables["name"]:
+            count = pd.read_sql_query(
+                f'SELECT COUNT(*) AS total FROM "{table}"',
+                con
+            ).iloc[0]["total"]
+
+            table_info.append((table, count))
+
+        table_name, record_count = max(
+            table_info, key=lambda x: x[1]
+        )
+
+        st.info(f"Database: {db_path.name}")
+        st.info(f"Selected table: {table_name}")
+        st.info(f"Records found: {record_count:,}")
+
+        df = pd.read_sql_query(
+            f'SELECT * FROM "{table_name}"',
+            con
+        )
+
+    if df.empty:
+        st.error("Selected table is empty.")
         st.stop()
+
+    return df
 
 
 df = load_data()
@@ -85,13 +88,14 @@ def number_col(name):
     return pd.Series(0, index=df.index)
 
 
-qty = number_col("Quantity")
-age = number_col("Ageindays")
-
+qty_col = get_col("Quantity")
+age_col = get_col("Ageindays")
 product_col = get_col("ProductTitle")
 warehouse_col = get_col("Warehouse")
-age_col = get_col("Ageindays")
 expiry_col = get_col("Exp date")
+
+qty = number_col("Quantity")
+age = number_col("Ageindays")
 
 st.title("📦 Smart Warehouse Inventory Intelligence")
 st.caption("Warehouse Inventory Analytics and Risk Analysis System")
@@ -203,7 +207,6 @@ elif page == "Expiry Risk Analysis":
             "Expiring Within 30 Days",
             int(((days >= 0) & (days <= 30)).sum())
         )
-
         b.metric("Already Expired", int((days < 0).sum()))
         c.metric("Invalid Dates", int(days.isna().sum()))
 
