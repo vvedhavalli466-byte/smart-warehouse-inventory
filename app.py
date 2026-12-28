@@ -26,8 +26,9 @@ DB_PATH = BASE_DIR / "warehouse (3) (3).db"
 
 def connect():
     if not DB_PATH.exists():
-        st.error("Database file not found.")
+        st.error("Database file not found. Check database filename.")
         st.stop()
+
     return sqlite3.connect(str(DB_PATH), timeout=30)
 
 
@@ -63,6 +64,12 @@ def show_table(data):
     )
 
 
+def safe_text(value):
+    if pd.isna(value):
+        return ""
+    return str(value)
+
+
 # =====================================================
 # 3. LOGIN
 # =====================================================
@@ -73,32 +80,44 @@ def login():
         return
 
     st.title("📦 Smart Warehouse Intelligence")
-    st.subheader("Login")
+    st.subheader("User Login")
 
     try:
         correct_user = str(st.secrets["login"]["username"])
         correct_password = str(st.secrets["login"]["password"])
 
     except Exception:
-        st.error("Login details are missing in Streamlit Secrets.")
+        st.error("Login details missing. Configure Streamlit Secrets.")
         st.stop()
 
     with st.form("login_form"):
 
         username = st.text_input("Username")
-        password = st.text_input("Password", type="password")
+        password = st.text_input(
+            "Password",
+            type="password"
+        )
 
         submitted = st.form_submit_button("Login")
 
     if submitted:
 
-        user_ok = hmac.compare_digest(username, correct_user)
-        password_ok = hmac.compare_digest(password, correct_password)
+        user_ok = hmac.compare_digest(
+            username,
+            correct_user
+        )
+
+        password_ok = hmac.compare_digest(
+            password,
+            correct_password
+        )
 
         if user_ok and password_ok:
+
             st.session_state["authenticated"] = True
             st.session_state["login_username"] = username
             st.rerun()
+
         else:
             st.error("Invalid username or password.")
 
@@ -109,7 +128,7 @@ login()
 
 
 # =====================================================
-# 4. LOAD INVENTORY
+# 4. LOAD DATABASE
 # =====================================================
 
 try:
@@ -131,23 +150,59 @@ try:
         )
 
 except Exception as error:
+
     st.error(f"Database Error: {error}")
     st.stop()
 
 
 # =====================================================
-# 5. DETECT COLUMNS
+# 5. COLUMN DETECTION
 # =====================================================
 
-qty_col = find_column(df, ["Quantity", "Qty"])
-product_col = find_column(df, ["ProductTitle", "Product"])
-warehouse_col = find_column(df, ["WarehouseId", "Warehouse"])
-location_col = find_column(df, ["LocationId", "Location"])
-asin_col = find_column(df, ["ASIN"])
-sku_col = find_column(df, ["FcSku", "FnSku", "SKU"])
-age_col = find_column(df, ["AgeInDays", "Age"])
-expiry_col = find_column(df, ["ExpirationDate", "ExpiryDate"])
-expiry_map_col = find_column(df, ["ExpirationDateQuantityMap"])
+qty_col = find_column(
+    df,
+    ["Quantity", "Qty"]
+)
+
+product_col = find_column(
+    df,
+    ["ProductTitle", "Product"]
+)
+
+warehouse_col = find_column(
+    df,
+    ["WarehouseId", "Warehouse"]
+)
+
+location_col = find_column(
+    df,
+    ["LocationId", "Location"]
+)
+
+asin_col = find_column(
+    df,
+    ["ASIN"]
+)
+
+sku_col = find_column(
+    df,
+    ["FcSku", "FnSku", "SKU"]
+)
+
+age_col = find_column(
+    df,
+    ["AgeInDays", "Age"]
+)
+
+expiry_col = find_column(
+    df,
+    ["ExpirationDate", "ExpiryDate"]
+)
+
+expiry_map_col = find_column(
+    df,
+    ["ExpirationDateQuantityMap"]
+)
 
 if qty_col is None:
     st.error("Quantity column not found.")
@@ -160,7 +215,7 @@ df[qty_col] = pd.to_numeric(
 
 
 # =====================================================
-# 6. PRODUCT HELPERS
+# 6. PRODUCT FUNCTIONS
 # =====================================================
 
 def get_value(row, column):
@@ -168,12 +223,7 @@ def get_value(row, column):
     if column is None:
         return ""
 
-    value = row.get(column, "")
-
-    if pd.isna(value):
-        return ""
-
-    return str(value)
+    return safe_text(row.get(column, ""))
 
 
 def get_product_name(row):
@@ -187,6 +237,12 @@ def get_product_name(row):
 
     if name:
         return name
+
+    if sku_col is not None:
+        name = get_value(row, sku_col)
+
+        if name:
+            return name
 
     return "Unknown Product"
 
@@ -205,7 +261,7 @@ def get_product_label(row):
 
 
 # =====================================================
-# 7. EXPIRY DATE
+# 7. EXPIRY DATE FUNCTIONS
 # =====================================================
 
 def extract_expiry(value):
@@ -213,16 +269,37 @@ def extract_expiry(value):
     if pd.isna(value):
         return pd.NaT
 
-    dates = re.findall(
-        r"\d{4}-\d{2}-\d{2}",
-        str(value)
-    )
+    text_value = str(value)
 
-    if not dates:
+    patterns = [
+        r"\d{4}-\d{2}-\d{2}",
+        r"\d{2}/\d{2}/\d{4}",
+        r"\d{4}/\d{2}/\d{2}"
+    ]
+
+    found_dates = []
+
+    for pattern in patterns:
+
+        matches = re.findall(
+            pattern,
+            text_value
+        )
+
+        for item in matches:
+
+            parsed = pd.to_datetime(
+                item,
+                errors="coerce"
+            )
+
+            if not pd.isna(parsed):
+                found_dates.append(parsed)
+
+    if not found_dates:
         return pd.NaT
 
-    parsed = pd.to_datetime(dates, errors="coerce")
-    return parsed.min()
+    return min(found_dates)
 
 
 if expiry_col is not None:
@@ -234,7 +311,9 @@ if expiry_col is not None:
 
 elif expiry_map_col is not None:
 
-    expiry_dates = df[expiry_map_col].apply(extract_expiry)
+    expiry_dates = df[expiry_map_col].apply(
+        extract_expiry
+    )
 
 else:
 
@@ -268,7 +347,7 @@ create_transaction_table()
 
 
 # =====================================================
-# 9. STOCK UPDATE
+# 9. STOCK UPDATE FUNCTION
 # =====================================================
 
 def update_stock(row, amount, transaction_type):
@@ -342,11 +421,14 @@ def update_stock(row, amount, transaction_type):
 st.title("📦 Smart Warehouse Inventory Intelligence")
 
 st.sidebar.success(
-    "Logged in: " +
-    st.session_state.get("login_username", "User")
+    "Logged in: "
+    + st.session_state.get("login_username", "User")
 )
 
-st.sidebar.metric("Inventory Records", f"{len(df):,}")
+st.sidebar.metric(
+    "Inventory Records",
+    f"{len(df):,}"
+)
 
 if st.sidebar.button("Logout"):
 
@@ -373,7 +455,10 @@ pages = [
     "Transaction History"
 ]
 
-page = st.sidebar.radio("Select Dashboard", pages)
+page = st.sidebar.radio(
+    "Select Dashboard",
+    pages
+)
 
 
 # =====================================================
@@ -386,29 +471,56 @@ if page == "Inventory Overview":
 
     a, b, c, d = st.columns(4)
 
-    a.metric("Total Records", f"{len(df):,}")
-    b.metric("Total Quantity", f"{int(df[qty_col].sum()):,}")
-    c.metric("Zero Stock", int((df[qty_col] == 0).sum()))
-    d.metric("Average Quantity", f"{df[qty_col].mean():.2f}")
+    a.metric(
+        "Total Records",
+        f"{len(df):,}"
+    )
+
+    b.metric(
+        "Total Quantity",
+        f"{int(df[qty_col].sum()):,}"
+    )
+
+    c.metric(
+        "Zero Stock",
+        int((df[qty_col] == 0).sum())
+    )
+
+    d.metric(
+        "Average Quantity",
+        f"{df[qty_col].mean():.2f}"
+    )
 
     if warehouse_col is not None:
 
         summary = (
-            df.groupby(warehouse_col, dropna=False)[qty_col]
+            df.groupby(
+                warehouse_col,
+                dropna=False
+            )[qty_col]
             .sum()
             .reset_index()
         )
 
         st.subheader("Warehouse Stock Summary")
+
         show_table(summary)
-        st.bar_chart(summary.set_index(warehouse_col))
+
+        st.bar_chart(
+            summary.set_index(warehouse_col)
+        )
 
     st.subheader("Complete Inventory")
-    show_table(df.drop(columns=["_rowid_"]))
+
+    show_table(
+        df.drop(columns=["_rowid_"])
+    )
 
     st.download_button(
         "Download Inventory",
-        df.drop(columns=["_rowid_"]).to_csv(index=False).encode("utf-8"),
+        df.drop(columns=["_rowid_"])
+        .to_csv(index=False)
+        .encode("utf-8"),
         "warehouse_inventory.csv",
         "text/csv"
     )
@@ -423,7 +535,12 @@ elif page == "Stock Level & Zero Stock":
     st.header("📦 Stock Level & Zero Stock")
 
     zero = df[df[qty_col] == 0].copy()
-    low = df[(df[qty_col] > 0) & (df[qty_col] <= 5)].copy()
+
+    low = df[
+        (df[qty_col] > 0)
+        & (df[qty_col] <= 5)
+    ].copy()
+
     normal = df[df[qty_col] > 5].copy()
 
     a, b, c = st.columns(3)
@@ -440,7 +557,9 @@ elif page == "Stock Level & Zero Stock":
 
     else:
 
-        show_table(zero.drop(columns=["_rowid_"]))
+        show_table(
+            zero.drop(columns=["_rowid_"])
+        )
 
         labels = [
             get_product_label(row)
@@ -452,7 +571,9 @@ elif page == "Stock Level & Zero Stock":
             labels
         )
 
-        selected_row = zero.iloc[labels.index(selected)]
+        selected_row = zero.iloc[
+            labels.index(selected)
+        ]
 
         refill_qty = st.number_input(
             "Refill Quantity",
@@ -487,7 +608,7 @@ elif page == "Stock Level & Zero Stock":
 
 
 # =====================================================
-# 14. STOCK AGING
+# 14. STOCK AGING ANALYSIS
 # =====================================================
 
 elif page == "Stock Aging Analysis":
@@ -509,7 +630,13 @@ elif page == "Stock Aging Analysis":
 
         result["Age Category"] = pd.cut(
             result["Stock Age"],
-            bins=[-1, 30, 60, 90, float("inf")],
+            bins=[
+                -1,
+                30,
+                60,
+                90,
+                float("inf")
+            ],
             labels=[
                 "0-30 Days",
                 "31-60 Days",
@@ -518,8 +645,13 @@ elif page == "Stock Aging Analysis":
             ]
         )
 
-        st.bar_chart(result["Age Category"].value_counts())
-        show_table(result.drop(columns=["_rowid_"]))
+        st.bar_chart(
+            result["Age Category"].value_counts()
+        )
+
+        show_table(
+            result.drop(columns=["_rowid_"])
+        )
 
 
 # =====================================================
@@ -537,6 +669,7 @@ elif page == "Expiry Risk & Expiry Alert":
     else:
 
         result = df.copy()
+
         result["Expiry Date"] = expiry_dates
 
         today = pd.Timestamp.today().normalize()
@@ -562,37 +695,46 @@ elif page == "Expiry Risk & Expiry Alert":
             return "Safe"
 
         result["Expiry Status"] = (
-            result["Days To Expiry"].apply(expiry_status)
+            result["Days To Expiry"].apply(
+                expiry_status
+            )
         )
-
-        # Expiry summary
 
         a, b, c, d = st.columns(4)
 
         a.metric(
             "Expired",
-            int((result["Expiry Status"] == "Expired").sum())
+            int(
+                (result["Expiry Status"] == "Expired").sum()
+            )
         )
 
         b.metric(
             "Critical",
-            int((result["Expiry Status"] == "Critical").sum())
+            int(
+                (result["Expiry Status"] == "Critical").sum()
+            )
         )
 
         c.metric(
             "Warning",
-            int((result["Expiry Status"] == "Warning").sum())
+            int(
+                (result["Expiry Status"] == "Warning").sum()
+            )
         )
 
         d.metric(
             "Safe",
-            int((result["Expiry Status"] == "Safe").sum())
+            int(
+                (result["Expiry Status"] == "Safe").sum()
+            )
         )
 
         st.subheader("Expiry Status Chart")
-        st.bar_chart(result["Expiry Status"].value_counts())
 
-        # Colour highlighting
+        st.bar_chart(
+            result["Expiry Status"].value_counts()
+        )
 
         def expiry_colour(row):
 
@@ -621,7 +763,9 @@ elif page == "Expiry Risk & Expiry Alert":
             "🔴 Expired | 🟠 Critical | 🟡 Warning | 🟢 Safe"
         )
 
-        display = result.drop(columns=["_rowid_"])
+        display = result.drop(
+            columns=["_rowid_"]
+        )
 
         st.dataframe(
             display.style.apply(
@@ -655,7 +799,10 @@ elif page == "Warehouse Analysis":
     else:
 
         result = (
-            df.groupby(warehouse_col, dropna=False)[qty_col]
+            df.groupby(
+                warehouse_col,
+                dropna=False
+            )[qty_col]
             .agg(["count", "sum", "mean"])
             .reset_index()
         )
@@ -670,7 +817,9 @@ elif page == "Warehouse Analysis":
         show_table(result)
 
         st.bar_chart(
-            result.set_index("Warehouse")["Total Quantity"]
+            result.set_index("Warehouse")[
+                "Total Quantity"
+            ]
         )
 
 
@@ -693,7 +842,9 @@ elif page == "Warehouse Space Optimization":
 
             if "bin_capacity" not in tables:
 
-                st.warning("Bin capacity table not found.")
+                st.warning(
+                    "Bin capacity table not found."
+                )
 
             else:
 
@@ -704,15 +855,26 @@ elif page == "Warehouse Space Optimization":
 
                 capacity_location = find_column(
                     capacity,
-                    ["LocationId", "Location_ID", "Location"]
+                    [
+                        "LocationId",
+                        "Location_ID",
+                        "Location"
+                    ]
                 )
 
                 capacity_max = find_column(
                     capacity,
-                    ["MaxCapacity", "Max_Capacity", "Capacity"]
+                    [
+                        "MaxCapacity",
+                        "Max_Capacity",
+                        "Capacity"
+                    ]
                 )
 
-                if capacity_location is None or capacity_max is None:
+                if (
+                    capacity_location is None
+                    or capacity_max is None
+                ):
 
                     st.warning(
                         "Location ID or Maximum Capacity column not found."
@@ -729,7 +891,10 @@ elif page == "Warehouse Space Optimization":
                 else:
 
                     capacity_view = capacity[
-                        [capacity_location, capacity_max]
+                        [
+                            capacity_location,
+                            capacity_max
+                        ]
                     ].copy()
 
                     capacity_view.columns = [
@@ -747,70 +912,34 @@ elif page == "Warehouse Space Optimization":
                     ).fillna(0)
 
                     stock = (
-                        df.groupby(location_col, dropna=False)[qty_col]
+                        df.groupby(
+                            location_col,
+                            dropna=False
+                        )[qty_col]
                         .sum()
                         .reset_index()
                     )
 
-                    stock.columns = [
-                        "Location_ID",
-                        "Used_Quantity"
-                    ]
+                    stock.columns = [              
 
-                    stock["Location_ID"] = (
-                        stock["Location_ID"].astype(str)
-                    )
+        
 
-                    result = capacity_view.merge(
-                        stock,
-                        on="Location_ID",
-                        how="left"
-                    )
+           
+       
 
-                    result["Used_Quantity"] = (
-                        result["Used_Quantity"].fillna(0)
-                    )
+    
 
-                    result["Available_Space"] = (
-                        result["Max_Capacity"]
-                        - result["Used_Quantity"]
-                    )
+       
 
-                    result["Utilization_Percent"] = 0.0
+               
+                        
 
-                    valid_capacity = (
-                        result["Max_Capacity"] > 0
-                    )
+                    
 
-                    result.loc[
-                        valid_capacity,
-                        "Utilization_Percent"
-                    ] = (
-                        result.loc[
-                            valid_capacity,
-                            "Used_Quantity"
-                        ]
-                        /
-                        result.loc[
-                            valid_capacity,
-                            "Max_Capacity"
-                        ]
-                        * 100
-                    )
-
-                    def space_status(row):
-
-                        if row["Max_Capacity"] <= 0:
-                            return "Capacity Missing"
-
-                        if row["Used_Quantity"] <= 0:
-                            return "Empty"
-
-                        if row["Utilization_Percent"] >= 100:
-                            return "Overloaded"
-
-                        if row["Utilization_Percent"] >= 95:
-                            return "Critical"
+                
+            
+                    
+                       
 
                         
 
