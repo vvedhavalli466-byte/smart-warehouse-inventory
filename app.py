@@ -826,101 +826,100 @@ elif page == "Warehouse Analysis":
 # =====================================================
 # 17. WAREHOUSE SPACE OPTIMIZATION
 # =====================================================
+def space_status(row):
+                        if row["Max_Capacity"] <= 0:
+                            return "Capacity Missing"
+                        elif row["Used_Quantity"] <= 0:
+                            return "Empty"
+                        elif row["Utilization_Percent"] >= 100:
+                            return "Overloaded"
+                        elif row["Utilization_Percent"] >= 95:
+                            return "Critical"
+                        elif row["Utilization_Percent"] >= 80:
+                            return "Nearly Full"
+                        else:
+                            return "Available"
 
-elif page == "Warehouse Space Optimization":
-
-    st.header("📦 Warehouse Space Optimization")
-
-    try:
-
-        with connect() as con:
-
-            tables = pd.read_sql_query(
-                "SELECT name FROM sqlite_master WHERE type='table'",
-                con
-            )["name"].tolist()
-
-            if "bin_capacity" not in tables:
-
-                st.warning(
-                    "Bin capacity table not found."
-                )
-
-            else:
-
-                capacity = pd.read_sql_query(
-                    'SELECT * FROM "bin_capacity"',
-                    con
-                )
-
-                capacity_location = find_column(
-                    capacity,
-                    [
-                        "LocationId",
-                        "Location_ID",
-                        "Location"
-                    ]
-                )
-
-                capacity_max = find_column(
-                    capacity,
-                    [
-                        "MaxCapacity",
-                        "Max_Capacity",
-                        "Capacity"
-                    ]
-                )
-
-                if (
-                    capacity_location is None
-                    or capacity_max is None
-                ):
-
-                    st.warning(
-                        "Location ID or Maximum Capacity column not found."
+                    result["Space_Status"] = result.apply(
+                        space_status,
+                        axis=1
                     )
 
-                    show_table(capacity.head(100))
+                    a, b, c, d = st.columns(4)
 
-                elif location_col is None:
-
-                    st.warning(
-                        "Inventory Location ID column not found."
+                    a.metric("Total Locations", len(result))
+                    b.metric(
+                        "Total Capacity",
+                        int(result["Max_Capacity"].sum())
+                    )
+                    c.metric(
+                        "Used Space",
+                        int(result["Used_Quantity"].sum())
+                    )
+                    d.metric(
+                        "Available Space",
+                        int(result["Available_Space"].clip(lower=0).sum())
                     )
 
-                else:
+                    st.subheader("Location-wise Space Utilization")
 
-                    capacity_view = capacity[
-                        [
-                            capacity_location,
-                            capacity_max
-                        ]
-                    ].copy()
+                    def colour_space(row):
+                        status = row["Space_Status"]
+                        if status == "Overloaded":
+                            colour = "background-color: #ff9999"
+                        elif status == "Critical":
+                            colour = "background-color: #ffb366"
+                        elif status == "Nearly Full":
+                            colour = "background-color: #ffe066"
+                        elif status in ["Available", "Empty"]:
+                            colour = "background-color: #b7e4c7"
+                        else:
+                            colour = ""
+                        return [colour] * len(row)
 
-                    capacity_view.columns = [
-                        "Location_ID",
-                        "Max_Capacity"
+                    st.dataframe(
+                        result.style.apply(colour_space, axis=1),
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.subheader("Space Utilization Chart")
+
+                    chart_data = result[
+                        ["Location_ID", "Utilization_Percent"]
+                    ].set_index("Location_ID")
+
+                    st.bar_chart(chart_data)
+
+                    st.subheader("Locations Needing Space Review")
+
+                    risk = result[
+                        result["Space_Status"].isin(
+                            ["Overloaded", "Critical", "Nearly Full"]
+                        )
                     ]
 
-                    capacity_view["Location_ID"] = (
-                        capacity_view["Location_ID"].astype(str)
+                    if risk.empty:
+                        st.success("No high-risk locations found.")
+                    else:
+                        st.warning(
+                            f"{len(risk)} locations need space review."
+                        )
+                        st.dataframe(
+                            risk,
+                            use_container_width=True,
+                            hide_index=True
+                        )
+
+                    st.download_button(
+                        "Download Space Optimization Report",
+                        result.to_csv(index=False).encode("utf-8"),
+                        "warehouse_space_optimization.csv",
+                        "text/csv"
                     )
 
-                    capacity_view["Max_Capacity"] = pd.to_numeric(
-                        capacity_view["Max_Capacity"],
-                        errors="coerce"
-                    ).fillna(0)
-
-                    stock = (
-                        df.groupby(
-                            location_col,
-                            dropna=False
-                        )[qty_col]
-                        .sum()
-                        .reset_index()
-                    )
-
-                    stock.columns = [              
+    except Exception as error:
+        st.error(f"Warehouse Space Optimization Error: {error}")
 
         
 
