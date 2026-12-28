@@ -5,56 +5,45 @@ import re
 from pathlib import Path
 from datetime import datetime
 
-st.set_page_config(
-    page_title="Smart Warehouse Intelligence",
-    page_icon="📦",
-    layout="wide"
-)
+st.set_page_config(page_title="Smart Warehouse Intelligence", page_icon="📦", layout="wide")
 
 BASE_DIR = Path(__file__).parent
 DB_PATH = BASE_DIR / "warehouse (3) (3).db"
 
 
-# DATABASE CONNECTION
-def get_connection():
+def quote(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def connect():
     if not DB_PATH.exists():
-        st.error("Database file not found: " + DB_PATH.name)
+        st.error(f"Database file not found: {DB_PATH.name}")
         st.stop()
     return sqlite3.connect(str(DB_PATH), timeout=30)
 
 
-def clean_name(name):
-    return re.sub(r"[^a-z0-9]", "", str(name).lower())
-
-
-def get_inventory_table(con):
+def get_table(con):
     tables = pd.read_sql_query(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
         con
     )["name"].tolist()
-
     if "inventory" in tables:
         return "inventory"
-
     if not tables:
-        raise ValueError("No database tables found")
-
-    counts = []
-    for table in tables:
-        count = con.execute(
-            'SELECT COUNT(*) FROM "' + table.replace('"', '""') + '"'
+        raise ValueError("No tables found")
+    return max(
+        tables,
+        key=lambda t: con.execute(
+            f"SELECT COUNT(*) FROM {quote(t)}"
         ).fetchone()[0]
-        counts.append((table, count))
-
-    return max(counts, key=lambda x: x[1])[0]
+    )
 
 
 def load_data():
-    with get_connection() as con:
-        table = get_inventory_table(con)
+    with connect() as con:
+        table = get_table(con)
         data = pd.read_sql_query(
-            'SELECT rowid AS _rowid_, * FROM "' +
-            table.replace('"', '""') + '"',
+            f"SELECT rowid AS _rowid_, * FROM {quote(table)}",
             con
         )
     return data, table
@@ -63,29 +52,29 @@ def load_data():
 try:
     df, inventory_table = load_data()
 except Exception as e:
-    st.error("Database loading error: " + str(e))
+    st.error(f"Database error: {e}")
     st.stop()
 
 
+def clean_name(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
 def find_column(names):
-    columns = {clean_name(c): c for c in df.columns}
-
+    lookup = {clean_name(c): c for c in df.columns}
+    for name in names:
+        if clean_name(name) in lookup:
+            return lookup[clean_name(name)]
     for name in names:
         key = clean_name(name)
-        if key in columns:
-            return columns[key]
-
-    for name in names:
-        key = clean_name(name)
-        for actual, original in columns.items():
-            if key in actual:
+        for actual, original in lookup.items():
+            if key and key in actual:
                 return original
-
     return None
 
 
 qty_col = find_column(["Quantity", "Qty"])
-product_col = find_column(["ProductTitle", "Product Title"])
+product_col = find_column(["ProductTitle", "Product Title", "Product"])
 asin_col = find_column(["ASIN"])
 warehouse_col = find_column(["WarehouseId", "Warehouse"])
 location_col = find_column(["LocationId", "Location"])
@@ -101,18 +90,17 @@ if qty_col is None:
 df[qty_col] = pd.to_numeric(df[qty_col], errors="coerce").fillna(0)
 
 
+def val(row, column):
+    if column is None:
+        return ""
+    value = row[column]
+    return "" if pd.isna(value) else str(value)
+
+
 def product_name(row):
     if product_col and pd.notna(row[product_col]):
         return str(row[product_col])
-    if asin_col:
-        return str(row[asin_col])
-    return "Unknown Product"
-
-
-def value(row, column):
-    if column is None or pd.isna(row[column]):
-        return ""
-    return str(row[column])
+    return val(row, asin_col) or "Unknown Product"
 
 
 def expiry_from_map(item):
@@ -121,7 +109,8 @@ def expiry_from_map(item):
     dates = re.findall(r"\d{4}-\d{2}-\d{2}", str(item))
     if not dates:
         return pd.NaT
-    return pd.to_datetime(dates, errors="coerce").min()
+    parsed = pd.to_datetime(dates, errors="coerce")
+    return parsed.min()
 
 
 if expiry_col:
@@ -132,7 +121,6 @@ else:
     expiry_dates = None
 
 
-# TRANSACTION TABLE
 def ensure_transactions(con):
     con.execute("""
         CREATE TABLE IF NOT EXISTS transactions (
@@ -149,41 +137,31 @@ def ensure_transactions(con):
 
 def update_stock(row, amount, tx_type):
     amount = int(amount)
-
     if amount <= 0:
         raise ValueError("Quantity must be greater than zero")
 
     rowid = int(row["_rowid_"])
 
-    with get_connection() as con:
+    with connect() as con:
         ensure_transactions(con)
 
         current = con.execute(
-            'SELECT "' + qty_col.replace('"', '""') +
-            '" FROM "' + inventory_table.replace('"', '""') +
-            '" WHERE rowid=?',
+            f"SELECT {quote(qty_col)} FROM {quote(inventory_table)} WHERE rowid=?",
             (rowid,)
         ).fetchone()
 
         if current is None:
-            raise ValueError("Product not found")
+            raise ValueError("Product record not found")
 
         available = int(current[0] or 0)
 
         if tx_type == "STOCK_OUT" and amount > available:
-            raise ValueError(
-                "Insufficient stock. Available: " + str(available)
-            )
+            raise ValueError(f"Insufficient stock. Available: {available}")
 
-        if tx_type == "STOCK_IN":
-            new_qty = available + amount
-        else:
-            new_qty = available - amount
+        new_qty = available + amount if tx_type == "STOCK_IN" else available - amount
 
         con.execute(
-            'UPDATE "' + inventory_table.replace('"', '""') +
-            '" SET "' + qty_col.replace('"', '""') +
-            '"=? WHERE rowid=?',
+            f"UPDATE {quote(inventory_table)} SET {quote(qty_col)}=? WHERE rowid=?",
             (new_qty, rowid)
         )
 
@@ -194,9 +172,9 @@ def update_stock(row, amount, tx_type):
         """, (
             datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             tx_type,
-            value(row, warehouse_col),
-            value(row, location_col),
-            value(row, asin_col),
+            val(row, warehouse_col),
+            val(row, location_col),
+            val(row, asin_col),
             amount
         ))
 
@@ -204,16 +182,21 @@ def update_stock(row, amount, tx_type):
 
 
 def show_table(data):
-    st.dataframe(
-        data,
-        use_container_width=True,
-        hide_index=True
+    st.dataframe(data, use_container_width=True, hide_index=True)
+
+
+def product_label(row):
+    return (
+        f"{product_name(row)} | ASIN: {val(row, asin_col)} | "
+        f"Warehouse: {val(row, warehouse_col)} | "
+        f"Location: {val(row, location_col)} | "
+        f"Record: {int(row['_rowid_'])}"
     )
 
 
-# SIDEBAR
 st.title("📦 Smart Warehouse Inventory Intelligence")
-st.sidebar.success("Total Records: " + str(len(df)))
+st.sidebar.success(f"Total Records: {len(df):,}")
+st.sidebar.info(f"Database: {DB_PATH.name}")
 
 pages = [
     "Inventory Overview",
@@ -237,20 +220,17 @@ page = st.sidebar.radio("Select Dashboard", pages)
 # 1 INVENTORY OVERVIEW
 if page == "Inventory Overview":
     st.header("Inventory Overview")
-
     a, b, c, d = st.columns(4)
-    a.metric("Total Records", len(df))
-    b.metric("Total Quantity", int(df[qty_col].sum()))
+    a.metric("Total Records", f"{len(df):,}")
+    b.metric("Total Quantity", f"{int(df[qty_col].sum()):,}")
     c.metric("Zero Stock", int((df[qty_col] == 0).sum()))
-    d.metric("Average Quantity", round(df[qty_col].mean(), 2))
+    d.metric("Average Quantity", f"{df[qty_col].mean():.2f}")
+    show_table(df.drop(columns=["_rowid_"]).head(100))
 
-    show_table(df.drop(columns=["_rowid_"], errors="ignore").head(100))
 
-
-# 2 STOCK LEVEL
+# 2 STOCK LEVEL ANALYSIS
 elif page == "Stock Level Analysis":
     st.header("Stock Level Analysis")
-
     zero = df[df[qty_col] == 0]
     low = df[(df[qty_col] > 0) & (df[qty_col] <= 5)]
     normal = df[df[qty_col] > 5]
@@ -260,77 +240,68 @@ elif page == "Stock Level Analysis":
     b.metric("Low Stock", len(low))
     c.metric("Normal Stock", len(normal))
 
-    choice = st.selectbox(
-        "Select Stock Category",
-        ["Zero Stock", "Low Stock", "Normal Stock"]
-    )
+    summary = pd.DataFrame({
+        "Category": ["Zero Stock", "Low Stock", "Normal Stock"],
+        "Records": [len(zero), len(low), len(normal)]
+    })
+    st.bar_chart(summary.set_index("Category"))
 
-    result = {
-        "Zero Stock": zero,
-        "Low Stock": low,
-        "Normal Stock": normal
-    }[choice]
-
-    show_table(result.drop(columns=["_rowid_"], errors="ignore"))
+    choice = st.selectbox("Select Category", ["Zero Stock", "Low Stock", "Normal Stock"])
+    result = {"Zero Stock": zero, "Low Stock": low, "Normal Stock": normal}[choice]
+    show_table(result.drop(columns=["_rowid_"]))
 
 
-# 3 STOCK AGING
+# 3 STOCK AGING ANALYSIS
 elif page == "Stock Aging Analysis":
     st.header("Stock Aging Analysis")
-
     if age_col:
         age = pd.to_numeric(df[age_col], errors="coerce").fillna(0)
         result = df.copy()
-        result["Stock Age"] = age
-
+        result["Stock Age Days"] = age
         result["Age Category"] = pd.cut(
             age,
             bins=[-1, 30, 60, 90, float("inf")],
             labels=["0-30 Days", "31-60 Days", "61-90 Days", "Above 90 Days"]
         )
-
         st.bar_chart(result["Age Category"].value_counts())
-        show_table(result.drop(columns=["_rowid_"], errors="ignore"))
+        show_table(result.drop(columns=["_rowid_"]))
     else:
         st.warning("Stock age column not found")
 
 
-# 4 EXPIRY RISK
+# 4 EXPIRY RISK ANALYSIS
 elif page == "Expiry Risk Analysis":
     st.header("Expiry Risk Analysis")
-
     if expiry_dates is None:
-        st.warning("Expiry date column not found")
+        st.warning("Expiry date information not found")
     else:
         days = (expiry_dates - pd.Timestamp.today().normalize()).dt.days
         result = df.copy()
         result["Expiry Date"] = expiry_dates
         result["Days To Expiry"] = days
-
-        st.metric("Expired", int((days < 0).sum()))
-        st.metric("Expiring within 30 days", int(((days >= 0) & (days <= 30)).sum()))
-        show_table(result.drop(columns=["_rowid_"], errors="ignore"))
+        a, b, c = st.columns(3)
+        a.metric("Expired", int((days < 0).sum()))
+        b.metric("Expiring within 30 days", int(((days >= 0) & (days <= 30)).sum()))
+        c.metric("Unknown Date", int(days.isna().sum()))
+        show_table(result.drop(columns=["_rowid_"]))
 
 
 # 5 WAREHOUSE ANALYSIS
 elif page == "Warehouse Analysis":
     st.header("Warehouse Analysis")
-
     if warehouse_col:
-        result = df.groupby(warehouse_col)[qty_col].agg(
+        result = df.groupby(warehouse_col, dropna=False)[qty_col].agg(
             ["count", "sum", "mean"]
         ).reset_index()
-
         show_table(result)
         st.bar_chart(result.set_index(warehouse_col)["sum"])
     else:
         st.warning("Warehouse column not found")
 
 
-# 6 FEFO
+# 6 FEFO RECOMMENDATION
 elif page == "FEFO Recommendation":
     st.header("FEFO Recommendation")
-
     if expiry_dates is None:
         st.warning("Expiry date information not found")
     else:
@@ -338,14 +309,12 @@ elif page == "FEFO Recommendation":
         result["Expiry Date"] = expiry_dates
         result = result[result[qty_col] > 0]
         result = result.sort_values("Expiry Date", na_position="last")
+        show_table(result.drop(columns=["_rowid_"]))
 
-        show_table(result.drop(columns=["_rowid_"], errors="ignore"))
 
-
-# 7 HEALTH SCORE
+# 7 HEALTH SCORE ANALYSIS
 elif page == "Health Score Analysis":
-    st.header("Inventory Health Score")
-
+    st.header("Health Score Analysis")
     result = df.copy()
     stock_score = (df[qty_col] > 0).astype(int) * 50
 
@@ -359,46 +328,40 @@ elif page == "Health Score Analysis":
     result["Health Status"] = result["Health Score"].apply(
         lambda x: "Healthy" if x == 100 else "Needs Review"
     )
-
     st.metric("Average Health Score", round(result["Health Score"].mean(), 2))
-    show_table(result.drop(columns=["_rowid_"], errors="ignore"))
+    show_table(result.drop(columns=["_rowid_"]))
 
 
-# 8 SEARCH
+# 8 SEARCH & FILTER
 elif page == "Search & Filter":
     st.header("Search & Filter")
-
     search = st.text_input("Search Product Name / ASIN / SKU")
-
     result = df.copy()
 
     if search:
         mask = result.astype(str).apply(
-            lambda x: x.str.contains(search, case=False, na=False, regex=False)
+            lambda col: col.str.contains(search, case=False, na=False, regex=False)
         ).any(axis=1)
         result = result[mask]
 
     st.write("Matching records:", len(result))
-    show_table(result.drop(columns=["_rowid_"], errors="ignore"))
+    show_table(result.drop(columns=["_rowid_"]))
 
 
 # 9 COMPLETE INVENTORY
 elif page == "Complete Inventory":
     st.header("Complete Inventory")
-
-    show_table(df.drop(columns=["_rowid_"], errors="ignore"))
-
-    csv = df.drop(columns=["_rowid_"], errors="ignore").to_csv(index=False).encode("utf-8")
-
+    result = df.drop(columns=["_rowid_"])
+    show_table(result)
     st.download_button(
         "Download Inventory CSV",
-        csv,
+        result.to_csv(index=False).encode("utf-8"),
         "warehouse_inventory.csv",
         "text/csv"
     )
 
 
-# 10 EXPIRY ALERT
+# 10 EXPIRY ALERT WITH COLOURS
 elif page == "Expiry Alert":
     st.header("🚨 Product-wise Expiry Alert")
 
@@ -406,121 +369,107 @@ elif page == "Expiry Alert":
         st.warning("Expiry date information not found")
     else:
         days = (expiry_dates - pd.Timestamp.today().normalize()).dt.days
-
         result = df.copy()
-        result["Expiry Date"] = expiry_dates.dt.strftime("%Y-%m-%d")
-        result["Days To Expiry"] = days
+        result["Expiry_Date"] = expiry_dates.dt.strftime("%Y-%m-%d")
+        result["Days_To_Expiry"] = days
 
         def expiry_status(x):
             if pd.isna(x):
                 return "Unknown"
             if x < 0:
-                return "🔴 Expired"
+                return "Expired"
             if x <= 7:
-                return "🔴 Critical"
+                return "Critical"
             if x <= 30:
-                return "🟡 Warning"
-            return "🟢 Safe"
+                return "Warning"
+            return "Safe"
 
-        result["Expiry Status"] = days.apply(expiry_status)
+        result["Expiry_Status"] = days.apply(expiry_status)
 
         a, b, c, d = st.columns(4)
         a.metric("Expired", int((days < 0).sum()))
-        b.metric("Critical", int(((days >= 0) & (days <= 7)).sum()))
-        c.metric("Warning", int(((days > 7) & (days <= 30)).sum()))
+        b.metric("Critical (0-7 days)", int(((days >= 0) & (days <= 7)).sum()))
+        c.metric("Warning (8-30 days)", int(((days > 7) & (days <= 30)).sum()))
         d.metric("Safe", int((days > 30).sum()))
 
         st.subheader("Product-wise Expiry Details")
 
         columns = [
-            x for x in [
-                product_col, asin_col, warehouse_col,
-                location_col, qty_col, "Expiry Date",
-                "Days To Expiry", "Expiry Status"
-            ] if x is not None
+            col for col in [
+                product_col, asin_col, warehouse_col, location_col,
+                qty_col, "Expiry_Date", "Days_To_Expiry", "Expiry_Status"
+            ] if col is not None and col in result.columns
         ]
 
-        show_table(result[columns])
+        def expiry_colour(row):
+            status = str(row.get("Expiry_Status", ""))
+
+            if status in ["Expired", "Critical"]:
+                colour = "background-color: #ff9999; color: #111111"
+            elif status == "Warning":
+                colour = "background-color: #ffe066; color: #111111"
+            elif status == "Safe":
+                colour = "background-color: #b7e4c7; color: #111111"
+            else:
+                colour = "background-color: #dddddd; color: #111111"
+
+            return pd.Series([colour] * len(row), index=row.index)
+
+        try:
+            styled = result[columns].style.apply(expiry_colour, axis=1)
+            st.dataframe(styled, use_container_width=True, hide_index=True)
+        except Exception:
+            st.warning("Colour display is not supported by this Streamlit version. Showing normal table.")
+            show_table(result[columns])
 
 
-# 11 ZERO STOCK
+# 11 ZERO STOCK PRODUCTS
 elif page == "Zero Stock Products":
     st.header("Zero Stock Products")
-
     zero = df[df[qty_col] == 0].copy()
-    st.metric("Zero Stock Products", len(zero))
+    st.metric("Zero Stock Records", len(zero))
 
     columns = [
-        x for x in [
+        col for col in [
             product_col, asin_col, sku_col,
             warehouse_col, location_col, qty_col
-        ] if x is not None
+        ] if col is not None
     ]
-
     show_table(zero[columns])
 
     if not zero.empty:
-        labels = [
-            f"{product_name(row)} | ASIN: {value(row, asin_col)} | "
-            f"Warehouse: {value(row, warehouse_col)} | "
-            f"Location: {value(row, location_col)} | Record: {row['_rowid_']}"
-            for _, row in zero.iterrows()
-        ]
-
+        labels = [product_label(row) for _, row in zero.iterrows()]
         selected = st.selectbox("Select Product to Refill", labels)
         row = zero.iloc[labels.index(selected)]
-
-        amount = st.number_input(
-            "Refill Quantity",
-            min_value=1,
-            step=1,
-            key="zero_refill_amount"
-        )
+        amount = st.number_input("Refill Quantity", min_value=1, step=1)
 
         if st.button("Refill Stock"):
             try:
                 new_qty = update_stock(row, amount, "STOCK_IN")
-                st.success(f"Stock updated. New quantity: {new_qty}")
+                st.success(f"Stock refill successful. New quantity: {new_qty}")
                 st.rerun()
             except Exception as e:
                 st.error(str(e))
 
 
-# 12 STOCK IN / OUT
+# 12 STOCK IN / STOCK OUT
 elif page == "Stock In / Stock Out":
     st.header("Stock In / Stock Out")
 
-    labels = [
-        f"{product_name(row)} | ASIN: {value(row, asin_col)} | "
-        f"Warehouse: {value(row, warehouse_col)} | "
-        f"Location: {value(row, location_col)} | Record: {row['_rowid_']}"
-        for _, row in df.iterrows()
-    ]
-
+    labels = [product_label(row) for _, row in df.iterrows()]
     selected = st.selectbox("Select Product Name + ASIN", labels)
     row = df.iloc[labels.index(selected)]
 
     available = int(row[qty_col])
     st.metric("Available Stock", available)
 
-    operation = st.radio(
-        "Transaction",
-        ["Stock In", "Stock Out"],
-        horizontal=True
-    )
-
-    amount = st.number_input(
-        "Quantity",
-        min_value=1,
-        step=1,
-        key="stock_amount"
-    )
+    operation = st.radio("Transaction Type", ["Stock In", "Stock Out"], horizontal=True)
+    amount = st.number_input("Enter Quantity", min_value=1, step=1)
 
     if st.button("Submit Transaction"):
         try:
             tx_type = "STOCK_IN" if operation == "Stock In" else "STOCK_OUT"
             new_qty = update_stock(row, amount, tx_type)
-
             st.success(f"{operation} successful. New stock: {new_qty}")
             st.rerun()
         except Exception as e:
@@ -532,9 +481,8 @@ elif page == "Transaction History":
     st.header("Transaction History")
 
     try:
-        with get_connection() as con:
+        with connect() as con:
             ensure_transactions(con)
-
             history = pd.read_sql_query(
                 "SELECT * FROM transactions ORDER BY tx_id DESC",
                 con
@@ -544,22 +492,20 @@ elif page == "Transaction History":
             st.info("No transactions found")
         else:
             options = ["All"] + sorted(history["tx_type"].dropna().unique().tolist())
-            selected_type = st.selectbox("Filter Transaction Type", options)
+            selected = st.selectbox("Filter Transaction Type", options)
 
-            if selected_type != "All":
-                history = history[history["tx_type"] == selected_type]
+            if selected != "All":
+                history = history[history["tx_type"] == selected]
 
-            st.metric("Total Transactions", len(history))
+            st.metric("Displayed Transactions", len(history))
             show_table(history)
-
-            csv = history.to_csv(index=False).encode("utf-8")
 
             st.download_button(
                 "Download Transaction History",
-                csv,
+                history.to_csv(index=False).encode("utf-8"),
                 "transaction_history.csv",
                 "text/csv"
             )
-
     except Exception as e:
-        st.error("Transaction history error: " + str(e))
+        st.error(f"Transaction history error: {e}")
+
