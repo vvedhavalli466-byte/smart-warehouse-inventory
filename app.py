@@ -812,7 +812,7 @@ elif page == "Warehouse Space Optimization":
                         if row["Utilization_Percent"] >= 95:
                             return "Critical"
 
-                        if
+                        
 
 
                     
