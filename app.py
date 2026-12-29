@@ -883,7 +883,7 @@ elif page == "Expiry Risk & Expiry Alert":
                         "color: black;"
                     )
 
-            styled_display = display.style.map(
+            styled_display = display.style.applymap(
                 expiry_colour,
                 subset=["Expiry Status"]
             )
