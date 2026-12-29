@@ -890,11 +890,10 @@ elif page == "Expiry Risk & Expiry Alert":
 
             st.subheader("Complete Expiry Risk Report")
 
-            st.dataframe(
-                styled_display,
-                use_container_width=True,
-                hide_index=True
-            )
+             st.markdown(
+    styled_display.to_html(),
+    unsafe_allow_html=True
+)
 
             # ---------------------------------
             # DOWNLOAD REPORT
