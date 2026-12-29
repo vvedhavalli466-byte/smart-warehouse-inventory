@@ -678,7 +678,10 @@ elif page == "Expiry Risk & Expiry Alert":
 
         result = df.copy()
 
-        result["Expiry Date"] = expiry_dates
+        result["Expiry Date"] = pd.to_datetime(
+            expiry_dates,
+            errors="coerce"
+        )
 
         today = pd.Timestamp.today().normalize()
 
@@ -694,66 +697,97 @@ elif page == "Expiry Risk & Expiry Alert":
             if days < 0:
                 return "Expired"
 
-            if days <= 7:
+            elif days <= 7:
                 return "Critical"
 
-            if days <= 30:
+            elif days <= 30:
                 return "Warning"
 
-            return "Safe"
+            else:
+                return "Safe"
 
         result["Expiry Status"] = (
             result["Days To Expiry"].apply(expiry_status)
         )
 
+        # EXPIRY SUMMARY
+
         a, b, c, d = st.columns(4)
 
         a.metric(
-            "Expired",
+            "Expired Products",
             int((result["Expiry Status"] == "Expired").sum())
         )
 
         b.metric(
-            "Critical",
+            "Critical Products",
             int((result["Expiry Status"] == "Critical").sum())
         )
 
         c.metric(
-            "Warning",
+            "Warning Products",
             int((result["Expiry Status"] == "Warning").sum())
         )
 
         d.metric(
-            "Safe",
+            "Safe Products",
             int((result["Expiry Status"] == "Safe").sum())
         )
 
-        st.subheader("Expiry Status Chart")
+        # EXPIRY CHART
 
-        st.bar_chart(
-            result["Expiry Status"].value_counts()
+        st.subheader("Expiry Status Overview")
+
+        expiry_summary = (
+            result["Expiry Status"]
+            .value_counts()
+            .reindex(
+                ["Expired", "Critical", "Warning", "Safe", "Unknown"],
+                fill_value=0
+            )
         )
+
+        st.bar_chart(expiry_summary)
+
+        # COLOUR HIGHLIGHTING
 
         def expiry_colour(row):
 
             status = row["Expiry Status"]
 
             if status == "Expired":
-                colour = "background-color: #ff9999"
+                colour = (
+                    "background-color: #ff4d4d; "
+                    "color: #000000;"
+                )
 
             elif status == "Critical":
-                colour = "background-color: #ffb366"
+                colour = (
+                    "background-color: #ff9933; "
+                    "color: #000000;"
+                )
 
             elif status == "Warning":
-                colour = "background-color: #fff2a8"
+                colour = (
+                    "background-color: #ffe066; "
+                    "color: #000000;"
+                )
 
             elif status == "Safe":
-                colour = "background-color: #b7e4c7"
+                colour = (
+                    "background-color: #70d68a; "
+                    "color: #000000;"
+                )
 
             else:
-                colour = ""
+                colour = (
+                    "background-color: #d9d9d9; "
+                    "color: #000000;"
+                )
 
             return [colour] * len(row)
+
+        # PRODUCT-WISE EXPIRY ALERT TABLE
 
         st.subheader("Product-wise Expiry Alert")
 
@@ -761,20 +795,18 @@ elif page == "Expiry Risk & Expiry Alert":
             columns=["_rowid_"]
         )
 
-        try:
+        styled_display = display.style.apply(
+            expiry_colour,
+            axis=1
+        )
 
-            st.dataframe(
-                display.style.apply(
-                    expiry_colour,
-                    axis=1
-                ),
-                use_container_width=True,
-                hide_index=True
-            )
+        st.dataframe(
+            styled_display,
+            use_container_width=True,
+            hide_index=True
+        )
 
-        except Exception:
-
-            show_table(display)
+        # DOWNLOAD REPORT
 
         st.download_button(
             "Download Expiry Report",
@@ -783,6 +815,8 @@ elif page == "Expiry Risk & Expiry Alert":
             "text/csv"
         )
 
+
+        
 
 # =====================================================
 # 16. WAREHOUSE ANALYSIS
