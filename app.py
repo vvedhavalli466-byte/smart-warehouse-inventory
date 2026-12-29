@@ -784,9 +784,9 @@ elif page == "Expiry Risk & Expiry Alert":
 
             display = display.reset_index(drop=True)
 
-def expiry_colour(row):
-status = str(row.get("Expiry Status", "")).strip().lower()
-
+     def expiry_colour(row):
+     status = str(row.get("Expiry Status", "")).strip().lower()
+ 
     if status == "expired":
         colour = "background-color: #ff0000; color: white;"
     elif status == "critical":
