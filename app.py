@@ -795,16 +795,16 @@ elif page == "Expiry Risk & Expiry Alert":
             columns=["_rowid_"]
         )
 
-        styled_display = display.style.apply(
-            expiry_colour,
-            axis=1
-        )
+        styled_display = display.head(200).style.apply(
+    expiry_colour,
+    axis=1
+)
 
-        st.dataframe(
-            styled_display,
-            use_container_width=True,
-            hide_index=True
-        )
+st.dataframe(
+    styled_display,
+    use_container_width=True,
+    hide_index=True
+)
 
         # DOWNLOAD REPORT
 
