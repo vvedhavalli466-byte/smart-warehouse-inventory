@@ -782,7 +782,7 @@ elif page == "Expiry Risk & Expiry Alert":
 
             display = result[display_columns].copy()
 
-display = display.reset_index(drop=True)
+            display = display.reset_index(drop=True)
 
 def expiry_colour(row):
     status = str(row.get("Expiry Status", "")).strip().lower()
