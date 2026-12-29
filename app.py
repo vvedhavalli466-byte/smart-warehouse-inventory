@@ -666,7 +666,7 @@ elif page == "Stock Aging Analysis":
 # 15. EXPIRY RISK & EXPIRY ALERT
 # =====================================================
 
-elif menu == "Expiry Risk & Expiry Alert":
+elif page == "Expiry Risk & Expiry Alert":
 
     st.header("📅 Expiry Risk & Expiry Alert")
 
