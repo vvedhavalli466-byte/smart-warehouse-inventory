@@ -673,147 +673,146 @@ elif page == "Expiry Risk & Expiry Alert":
     try:
         expiry_data = inventory.copy()
 
-        # Convert expiry date
-        expiry_data["Exp date"] = pd.to_datetime(
-            expiry_data["Exp date"],
-            errors="coerce"
-        )
+        # Check expiry column
+        if "Exp date" not in expiry_data.columns:
+            st.error("Expiry date column 'Exp date' not found.")
 
-        today = pd.Timestamp.today().normalize()
-
-        # Calculate days to expiry
-        expiry_data["Days To Expiry"] = (
-            expiry_data["Exp date"] - today
-        ).dt.days
-
-        # Product name
-        if "ProductTitle" in expiry_data.columns:
-            expiry_data["Product Name"] = (
-                expiry_data["ProductTitle"]
-            )
         else:
-            expiry_data["Product Name"] = "Unknown Product"
+            # Convert expiry date
+            expiry_data["Exp date"] = pd.to_datetime(
+                expiry_data["Exp date"],
+                errors="coerce"
+            )
 
-        # Expiry status
-        def get_expiry_status(days):
-            if pd.isna(days):
-                return "Unknown"
-            elif days < 0:
-                return "Expired"
-            elif days <= 7:
-                return "Critical"
-            elif days <= 30:
-                return "Warning"
+            today = pd.Timestamp.today().normalize()
+
+            # Calculate days to expiry
+            expiry_data["Days To Expiry"] = (
+                expiry_data["Exp date"] - today
+            ).dt.days
+
+            # Product name
+            if "ProductTitle" in expiry_data.columns:
+                expiry_data["Product Name"] = (
+                    expiry_data["ProductTitle"]
+                    .fillna("Unknown Product")
+                )
             else:
-                return "Safe"
+                expiry_data["Product Name"] = "Unknown Product"
 
-        expiry_data["Expiry Status"] = (
-            expiry_data["Days To Expiry"].apply(
-                get_expiry_status
-            )
-        )
+            # Expiry status
+            def get_expiry_status(days):
+                if pd.isna(days):
+                    return "Unknown"
+                elif days < 0:
+                    return "Expired"
+                elif days <= 7:
+                    return "Critical"
+                elif days <= 30:
+                    return "Warning"
+                else:
+                    return "Safe"
 
-        # Summary
-        col1, col2, col3, col4 = st.columns(4)
-
-        with col1:
-            st.metric(
-                "Expired",
-                int((expiry_data["Expiry Status"] == "Expired").sum())
-            )
-
-        with col2:
-            st.metric(
-                "Critical",
-                int((expiry_data["Expiry Status"] == "Critical").sum())
+            expiry_data["Expiry Status"] = (
+                expiry_data["Days To Expiry"].apply(
+                    get_expiry_status
+                )
             )
 
-        with col3:
-            st.metric(
-                "Warning",
-                int((expiry_data["Expiry Status"] == "Warning").sum())
+            # Summary cards
+            col1, col2, col3, col4 = st.columns(4)
+
+            with col1:
+                st.metric(
+                    "Expired",
+                    int((expiry_data["Expiry Status"] == "Expired").sum())
+                )
+
+            with col2:
+                st.metric(
+                    "Critical",
+                    int((expiry_data["Expiry Status"] == "Critical").sum())
+                )
+
+            with col3:
+                st.metric(
+                    "Warning",
+                    int((expiry_data["Expiry Status"] == "Warning").sum())
+                )
+
+            with col4:
+                st.metric(
+                    "Safe",
+                    int((expiry_data["Expiry Status"] == "Safe").sum())
+                )
+
+            # Chart
+            st.subheader("Expiry Status Overview")
+
+            status_counts = (
+                expiry_data["Expiry Status"]
+                .value_counts()
+                .reindex(
+                    ["Expired", "Critical", "Warning", "Safe", "Unknown"],
+                    fill_value=0
+                )
             )
 
-        with col4:
-            st.metric(
-                "Safe",
-                int((expiry_data["Expiry Status"] == "Safe").sum())
-            )
+            st.bar_chart(status_counts)
 
-        st.subheader("Expiry Status Overview")
-
-        status_counts = (
-            expiry_data["Expiry Status"]
-            .value_counts()
-            .reindex(
-                ["Expired", "Critical", "Warning", "Safe", "Unknown"],
-                fill_value=0
-            )
-        )
-
-        st.bar_chart(status_counts)
-
-        # Display columns
-        display_columns = [
-            col for col in [
-                "Product Name",
-                "Warehouse",
-                "ASIN",
-                "Quantity",
-                "Exp date",
-                "Days To Expiry",
-                "Expiry Status"
+            # Display table
+            display_columns = [
+                col for col in [
+                    "Product Name",
+                    "Warehouse",
+                    "ASIN",
+                    "Quantity",
+                    "Exp date",
+                    "Days To Expiry",
+                    "Expiry Status"
+                ]
+                if col in expiry_data.columns
             ]
-            if col in expiry_data.columns
-        ]
 
-        display = expiry_data[display_columns].copy()
+            display = expiry_data[display_columns].copy()
 
-        display = display.reset_index(drop=True)
+            # Colour function
+            def expiry_colour(value):
+                value = str(value).strip().lower()
 
-        # Colour function
-        def expiry_colour(value):
+                if value == "expired":
+                    return "background-color: #ff0000; color: white;"
+                elif value == "critical":
+                    return "background-color: #ff8c00; color: black;"
+                elif value == "warning":
+                    return "background-color: #ffff00; color: black;"
+                elif value == "safe":
+                    return "background-color: #90ee90; color: black;"
+                else:
+                    return "background-color: #d9d9d9; color: black;"
 
-            value = str(value).strip().lower()
+            styled_display = display.style.map(
+                expiry_colour,
+                subset=["Expiry Status"]
+            )
 
-            if value == "expired":
-                return "background-color: #ff0000; color: white;"
+            st.subheader("Complete Expiry Risk Report")
 
-            elif value == "critical":
-                return "background-color: #ff8c00; color: black;"
+            st.dataframe(
+                styled_display,
+                use_container_width=True,
+                hide_index=True
+            )
 
-            elif value == "warning":
-                return "background-color: #ffff00; color: black;"
+            # Download report
+            csv_data = display.to_csv(index=False).encode("utf-8")
 
-            elif value == "safe":
-                return "background-color: #90ee90; color: black;"
-
-            else:
-                return "background-color: #d9d9d9; color: black;"
-
-        # Apply colour to all records in status column
-        styled_display = display.style.map(
-            expiry_colour,
-            subset=["Expiry Status"]
-        )
-
-        st.subheader("Complete Expiry Risk Report")
-
-        st.dataframe(
-            styled_display,
-            use_container_width=True,
-            hide_index=True
-        )
-
-        # Download report
-        csv_data = display.to_csv(index=False).encode("utf-8")
-
-        st.download_button(
-            label="⬇️ Download Expiry Report",
-            data=csv_data,
-            file_name="expiry_risk_report.csv",
-            mime="text/csv"
-        )
+            st.download_button(
+                label="⬇️ Download Expiry Report",
+                data=csv_data,
+                file_name="expiry_risk_report.csv",
+                mime="text/csv"
+            )
 
     except Exception as e:
         st.error(f"Expiry Analysis Error: {e}")
