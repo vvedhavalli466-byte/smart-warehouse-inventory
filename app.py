@@ -783,7 +783,7 @@ elif page == "Expiry Risk & Expiry Alert":
             display = result[display_columns].copy()
 
             # Keep original order to show different expiry statuses
-display = display.reset_index(drop=True)
+            display = display.reset_index(drop=True)
 
             # Colour function
             def expiry_colour(row):
