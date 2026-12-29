@@ -782,31 +782,34 @@ elif page == "Expiry Risk & Expiry Alert":
 
             display = result[display_columns].copy()
 
-            # Keep original order to show different expiry statuses
-            display = display.reset_index(drop=True)
+display = display.reset_index(drop=True)
 
-            # Colour function
-            def expiry_colour(row):
+def expiry_colour(row):
+    status = str(row.get("Expiry Status", "")).strip().lower()
 
-                status = str(row["Expiry Status"])
+    if status == "expired":
+        colour = "background-color: #ff0000; color: white;"
+    elif status == "critical":
+        colour = "background-color: #ff8c00; color: black;"
+    elif status == "warning":
+        colour = "background-color: #ffff00; color: black;"
+    elif status == "safe":
+        colour = "background-color: #90ee90; color: black;"
+    else:
+        colour = "background-color: #d9d9d9; color: black;"
 
-                if status in ["Expired", "Critical"]:
-                    colour = (
-                        "background-color: #ff9999; "
-                        "color: #111111;"
-                    )
+    return [colour] * len(row)
 
-                elif status == "Warning":
-                    colour = (
-                        "background-color: #ffe066; "
-                        "color: #111111;"
-                    )
+styled_display = display.style.apply(
+    expiry_colour,
+    axis=1
+)
 
-                elif status == "Safe":
-                    colour = (
-                        "background-color: #b7e4c7; "
-                        "color: #111111;"
-                    )
+st.dataframe(
+    styled_display,
+    use_container_width=True,
+    hide_index=True
+)
 
                 else:
                     colour = (
