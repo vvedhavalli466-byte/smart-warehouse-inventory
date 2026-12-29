@@ -782,27 +782,8 @@ elif page == "Expiry Risk & Expiry Alert":
 
             display = result[display_columns].copy()
 
-            # Sort by expiry risk
-            status_order = {
-                "Expired": 0,
-                "Critical": 1,
-                "Warning": 2,
-                "Safe": 3,
-                "Unknown": 4
-            }
-
-            display["_sort_order"] = (
-                display["Expiry Status"].map(status_order)
-            )
-
-            display = display.sort_values(
-                ["_sort_order", "Days To Expiry"],
-                na_position="last"
-            )
-
-            display = display.drop(
-                columns=["_sort_order"]
-            )
+            # Keep original order to show different expiry statuses
+display = display.reset_index(drop=True)
 
             # Colour function
             def expiry_colour(row):
